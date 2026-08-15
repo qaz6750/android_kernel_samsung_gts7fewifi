@@ -3579,12 +3579,12 @@ static ssize_t show_qcwlanstate(struct kobject *kobj,
        switch (current_driver_status) {
                case DRIVER_MODULES_UNINITIALIZED:
                case DRIVER_MODULES_CLOSED:
-                       icnss_pr_info("Modules not initialized just return");
+					   icnss_pr_dbg("Modules not initialized just return");
                        memset(status, '\0', sizeof("OFF"));
                        memcpy(status, wlan_off_str, sizeof("OFF"));
                        break;
                case DRIVER_MODULES_ENABLED:
-                       icnss_pr_info("Modules enabled");
+					   icnss_pr_dbg("Modules enabled");
                        memset(status, '\0', sizeof("ON"));
                        memcpy(status, wlan_on_str, sizeof("ON"));
                        break;
