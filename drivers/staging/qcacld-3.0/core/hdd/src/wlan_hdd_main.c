@@ -83,6 +83,11 @@
 #include <linux/ctype.h>
 #include <linux/compat.h>
 #include <linux/ethtool.h>
+#include <linux/workqueue.h>
+
+#ifndef MODULE
+#include <soc/qcom/icnss2.h>
+#endif
 
 #if defined (SEC_READ_MACADDR_SYSFS) || defined (SEC_WRITE_VERSION_IN_SYSFS) || defined (SEC_WRITE_SOFTAP_INFO_IN_SYSFS) || defined (SEC_CONFIG_PSM_SYSFS)
 #ifdef CONFIG_LITHIUM
@@ -265,9 +270,16 @@ static ssize_t wlan_boot_cb(struct kobject *kobj,
 			    const char *buf, size_t count);
 struct gwlan_loader {
 	bool loaded_state;
+	bool stopping;
+	struct mutex load_lock;
+	struct delayed_work fw_ready_work;
 	struct kobject *boot_wlan_obj;
 	struct attribute_group *attr_group;
 };
+
+static int wlan_load_driver(void);
+
+#define WLAN_FW_READY_POLL_DELAY_MS 1000
 
 static struct kobj_attribute wlan_boot_attribute =
 	__ATTR(boot_wlan, 0220, NULL, wlan_boot_cb);
@@ -17406,7 +17418,16 @@ static int con_mode_handler(const char *kmessage, const struct kernel_param *kp)
 		return errno;
 	}
 
-	return hdd_set_con_mode_cb(mode);
+	errno = hdd_set_con_mode_cb(mode);
+	if (errno)
+		return errno;
+
+#ifndef MODULE
+	if (wlan_loader && !wlan_loader->loaded_state)
+		return wlan_load_driver();
+#endif
+
+	return 0;
 }
 
 int hdd_driver_load(void)
@@ -17622,6 +17643,53 @@ int wlan_hdd_sec_get_psm(void)
 #endif /* SEC_CONFIG_PSM_SYSFS */
 
 #ifndef MODULE
+static int wlan_load_driver(void)
+{
+	int ret = 0;
+
+	mutex_lock(&wlan_loader->load_lock);
+	if (wlan_loader->loaded_state)
+		goto out;
+
+	ret = hdd_driver_load();
+	if (!ret)
+		wlan_loader->loaded_state = MODULE_INITIALIZED;
+
+out:
+	mutex_unlock(&wlan_loader->load_lock);
+
+	return ret;
+}
+
+static void wlan_fw_ready_work(struct work_struct *work)
+{
+	int ret;
+
+	if (READ_ONCE(wlan_loader->stopping) ||
+	    READ_ONCE(wlan_loader->loaded_state))
+		return;
+
+	if (!icnss_is_fw_ready())
+		goto retry;
+
+	ret = wlan_load_driver();
+	if (!ret)
+		return;
+
+	hdd_err("Automatic driver load failed; errno:%d", ret);
+
+retry:
+	if (!READ_ONCE(wlan_loader->stopping))
+		schedule_delayed_work(&wlan_loader->fw_ready_work,
+			msecs_to_jiffies(WLAN_FW_READY_POLL_DELAY_MS));
+}
+
+static void wlan_stop_auto_load(void)
+{
+	WRITE_ONCE(wlan_loader->stopping, true);
+	cancel_delayed_work_sync(&wlan_loader->fw_ready_work);
+}
+
 /**
  * wlan_boot_cb() - Wlan boot callback
  * @kobj:      object whose directory we're creating the link in.
@@ -17640,15 +17708,8 @@ static ssize_t wlan_boot_cb(struct kobject *kobj,
 			    size_t count)
 {
 
-	if (wlan_loader->loaded_state) {
-		hdd_err("wlan driver already initialized");
-		return -EALREADY;
-	}
-
-	if (hdd_driver_load())
+	if (wlan_load_driver())
 		return -EIO;
-
-	wlan_loader->loaded_state = MODULE_INITIALIZED;
 
 	return count;
 }
@@ -17705,6 +17766,8 @@ static int wlan_init_sysfs(void)
 		goto error_return;
 
 	wlan_loader->loaded_state = 0;
+	mutex_init(&wlan_loader->load_lock);
+	INIT_DELAYED_WORK(&wlan_loader->fw_ready_work, wlan_fw_ready_work);
 	wlan_loader->attr_group->attrs = attrs;
 
 	wlan_loader->boot_wlan_obj = kobject_create_and_add(WLAN_LOADER_NAME,
@@ -17720,6 +17783,9 @@ static int wlan_init_sysfs(void)
 		hdd_err("sysfs create group failed; errno:%d", ret);
 		goto error_return;
 	}
+
+	schedule_delayed_work(&wlan_loader->fw_ready_work,
+		msecs_to_jiffies(WLAN_FW_READY_POLL_DELAY_MS));
 
 	return 0;
 
@@ -17804,7 +17870,9 @@ static void __exit hdd_module_exit(void)
 #else
 static void __exit hdd_module_exit(void)
 {
-	hdd_driver_unload();
+	wlan_stop_auto_load();
+	if (wlan_loader->loaded_state)
+		hdd_driver_unload();
 	wlan_deinit_sysfs();
 }
 #endif
@@ -17812,7 +17880,18 @@ static void __exit hdd_module_exit(void)
 static int fwpath_changed_handler(const char *kmessage,
 				  const struct kernel_param *kp)
 {
-	return param_set_copystring(kmessage, kp);
+	int ret;
+
+	ret = param_set_copystring(kmessage, kp);
+	if (ret)
+		return ret;
+
+#ifndef MODULE
+	if (wlan_loader && !wlan_loader->loaded_state)
+		return wlan_load_driver();
+#endif
+
+	return 0;
 }
 
 static int con_mode_handler_ftm(const char *kmessage,
@@ -19250,6 +19329,11 @@ static const struct kernel_param_ops pcie_gen_speed_ops = {
 	.set = pcie_set_gen_speed_handler,
 	.get = param_get_int,
 };
+
+#ifndef MODULE
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "wlan."
+#endif
 
 module_param_cb(con_mode, &con_mode_ops, &con_mode,
 		S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
