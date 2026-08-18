@@ -19,13 +19,7 @@ ifeq ($(CONFIG_ARCH_KONA), y)
 include $(srctree)/techpack/audio/config/konaauto.conf
 endif
 ifeq ($(CONFIG_ARCH_LAHAINA), y)
-ifeq ($(CONFIG_SEC_A52SXQ_PROJECT), y)
-include $(srctree)/techpack/audio/config/lahaina_a52s.conf
-else ifeq ($(CONFIG_SEC_M52XQ_PROJECT), y)
-include $(srctree)/techpack/audio/config/lahaina_m52.conf
-else ifeq ($(CONFIG_SEC_A73XQ_PROJECT), y)
-include $(srctree)/techpack/audio/config/lahaina_a73.conf
-else ifeq ($(CONFIG_SEC_GTS7FEWIFI_PROJECT), y)
+ifeq ($(CONFIG_SEC_GTS7FEWIFI_PROJECT), y)
 include $(srctree)/techpack/audio/config/lahaina_gts7fe.conf
 else ifeq ($(CONFIG_SEC_XCOVERPRO2_PROJECT), y)
 include $(srctree)/techpack/audio/config/lahaina_xcoverpro2.conf
@@ -81,16 +75,7 @@ LINUXINCLUDE    += \
                 -include $(srctree)/techpack/audio/config/konaautoconf.h
 endif
 ifeq ($(CONFIG_ARCH_LAHAINA), y)
-ifeq ($(CONFIG_SEC_A52SXQ_PROJECT), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/lahaina_a52s.h
-else ifeq ($(CONFIG_SEC_M52XQ_PROJECT), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/lahaina_m52.h
-else ifeq ($(CONFIG_SEC_A73XQ_PROJECT), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/lahaina_a73.h
-else ifeq ($(CONFIG_SEC_GTS7FEWIFI_PROJECT), y)
+ifeq ($(CONFIG_SEC_GTS7FEWIFI_PROJECT), y)
 LINUXINCLUDE    += \
                 -include $(srctree)/techpack/audio/config/lahaina_gts7fe.h
 else ifeq ($(CONFIG_SEC_XCOVERPRO2_PROJECT), y)
